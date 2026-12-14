@@ -600,13 +600,12 @@ class StudentPolicy:
             rnn_type=cfg.rnn_type,
             rnn_hidden_size=cfg.rnn_hidden_size,
             rnn_num_layers=cfg.rnn_num_layers,
-            rnn_latent_dim=cfg.rnn_latent_dim,
         ).to(self.device)
         checkpoint = torch.load(cfg.checkpoint, map_location="cpu")
         # Deployment must never silently accept a different training network.
         self.module.load_state_dict(checkpoint["model_state_dict"], strict=True)
         self.module.eval()
-        expected_reconstructed_dim = self.module.estimator_dim + self.module.ladder_obs_dim
+        expected_reconstructed_dim = self.module.estimator_dim
         if expected_reconstructed_dim != cfg.reconstructed_info_dim:
             raise ValueError(
                 "Deployment reconstruction dimension does not match StudentActorCritic: "
@@ -652,12 +651,9 @@ class StudentPolicy:
         obs = torch.from_numpy(obs_np).to(self.device).unsqueeze(0)
         action = self.module.act_inference(obs)
         if self.cfg.record or self.cfg.record_contact:
-            split_obs = self.module._split_observations(obs)
-            estimator = self.module.estimator(self.module._encode_history(split_obs["proprio_history"]))
-            reconstructed_ladder = self.module.reconstructed_ladder_obs
-            if reconstructed_ladder is None:
-                raise RuntimeError("Student policy did not produce reconstructed_ladder_obs.")
-            reconstructed = torch.cat((estimator, reconstructed_ladder), dim=-1)
+            reconstructed = torch.cat(
+                (self.module.reconstructed_state, self.module.reconstructed_ladder_obs), dim=-1
+            )
             self.latest_reconstructed_info[:] = reconstructed.squeeze(0).cpu().numpy()
         return action.squeeze(0).detach().cpu().numpy()
 
@@ -667,7 +663,7 @@ class StudentPolicy:
     @torch.inference_mode()
     def diagnostics(self, obs_np):
         if (
-            not hasattr(self.module, "estimator")
+            not hasattr(self.module, "reconstructed_state")
             or not hasattr(self.module, "reconstructed_height_obs")
             or not hasattr(self.module, "reconstructed_ladder_obs")
         ):
@@ -683,18 +679,8 @@ class StudentPolicy:
         if reconstructed_height is None or reconstructed_ladder is None:
             return None
         split_obs = self.module._split_observations(obs)
-        estimator_raw = self.module.estimator(self.module._encode_history(split_obs["proprio_history"]))
-        estimated_target = torch.cat(
-            (
-                split_obs["base_lin_vel"],
-                split_obs["clean_contact_precision"],
-                split_obs["friction"],
-                split_obs["added_mass"],
-                split_obs["applied_force"],
-                split_obs["applied_torque"],
-            ),
-            dim=-1,
-        )
+        estimator_raw = self.module.reconstructed_state
+        estimated_target = self.module.state_estimation_targets(split_obs)
         ladder_target = split_obs["ladder_info"]
         return {
             "estimated": estimator_raw.squeeze(0).detach().cpu().numpy(),
@@ -1555,15 +1541,12 @@ class StudentDeploy:
                 np.zeros(3, dtype=np.float32),  # base linear velocity
                 contact_precision,              # FL, FR, RL(BL), RR(BR)
                 np.ones(1, dtype=np.float32),   # friction
-                np.ones(1, dtype=np.float32),   # added mass
-                np.zeros(3, dtype=np.float32),  # applied force
-                np.zeros(3, dtype=np.float32),  # applied torque
                 np.zeros(4, dtype=np.float32),  # foot-to-ladder-plane distances
                 np.zeros(4, dtype=np.float32),  # foot-to-nearest-bar distances
                 np.zeros(self.cfg.height_dim, dtype=np.float32),
-                np.zeros(5, dtype=np.float32),
+                np.zeros(3, dtype=np.float32),  # rung spacing, width scale and inclination
                 self._get_latest_depth().astype(np.float32),
-                # Teacher-only clean contact targets for estimator supervision.
+                # Clean contact placeholder for the simulation observation layout.
                 contact_precision,
             ]
         )
@@ -1852,16 +1835,7 @@ class StudentDeploy:
         )
         print(
             f"friction={self._format_array(estimated[7:8])} "
-            f"target={self._format_array(target[7:8])} "
-            f"added_mass={self._format_array(estimated[8:9])} "
-            f"target={self._format_array(target[8:9])}",
-            flush=True,
-        )
-        print(
-            f"applied_force={self._format_array(estimated[9:12])} "
-            f"target={self._format_array(target[9:12])} "
-            f"applied_torque={self._format_array(estimated[12:15])} "
-            f"target={self._format_array(target[12:15])}",
+            f"target={self._format_array(target[7:8])}",
             flush=True,
         )
         print(

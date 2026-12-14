@@ -11,8 +11,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RECORD_DIR = ROOT / "deploy" / "records"
-RECONSTRUCTED_DIM = 20
-ESTIMATOR_DIM = 15
 
 
 def read_terminal_key():
@@ -97,11 +95,14 @@ class RecordViewer:
         self.index = 0
         self.num_frames = int(self.data["time_s"].shape[0])
         reconstructed = self.data["reconstructed_info"]
-        if reconstructed.shape != (self.num_frames, RECONSTRUCTED_DIM):
+        if reconstructed.ndim != 2 or reconstructed.shape[0] != self.num_frames or reconstructed.shape[1] not in (11, 20):
             raise RuntimeError(
                 "Expected reconstructed_info shape "
-                f"({self.num_frames}, {RECONSTRUCTED_DIM}), got {reconstructed.shape}"
+                f"({self.num_frames}, 11 or 20), got {reconstructed.shape}"
             )
+
+        self.reconstructed_dim = reconstructed.shape[1]
+        self.state_estimate_dim = 8 if self.reconstructed_dim == 11 else 15
 
         import matplotlib.pyplot as plt
 
@@ -110,16 +111,16 @@ class RecordViewer:
             num=f"Record viewer: {self.path.name}", figsize=(12, 5)
         )
         self.bars = self.axis.bar(
-            np.arange(RECONSTRUCTED_DIM),
-            np.zeros(RECONSTRUCTED_DIM, dtype=np.float32),
+            np.arange(self.reconstructed_dim),
+            np.zeros(self.reconstructed_dim, dtype=np.float32),
         )
         finite = reconstructed[np.isfinite(reconstructed)]
         limit = max(1.0, float(np.max(np.abs(finite))) * 1.1) if finite.size else 1.0
         self.axis.set_ylim(-limit, limit)
-        self.axis.set_xlim(-0.75, RECONSTRUCTED_DIM - 0.25)
+        self.axis.set_xlim(-0.75, self.reconstructed_dim - 0.25)
         self.axis.set_xlabel("reconstructed dimension")
         self.axis.set_ylabel("value")
-        self.axis.set_xticks(np.arange(RECONSTRUCTED_DIM))
+        self.axis.set_xticks(np.arange(self.reconstructed_dim))
         self.axis.grid(axis="y", alpha=0.3)
         self.figure.canvas.mpl_connect("key_press_event", self.on_key)
         self.figure.tight_layout()
@@ -204,20 +205,23 @@ class RecordViewer:
         contacts = self.data["sensor_contacts"][i]
         reconstructed = self.data["reconstructed_info"][i]
         print(f"sensor_contacts FL={int(contacts[0])} FR={int(contacts[1])}", flush=True)
-        print("estimated (0:15):", flush=True)
+        print(f"estimated (0:{self.state_estimate_dim}):", flush=True)
         names = (
             ("base_lin_vel", slice(0, 3)),
             ("contact_logits", slice(3, 7)),
             ("friction", slice(7, 8)),
-            ("added_mass", slice(8, 9)),
-            ("applied_force", slice(9, 12)),
-            ("applied_torque", slice(12, 15)),
         )
+        if self.reconstructed_dim == 20:
+            names += (
+                ("added_mass", slice(8, 9)),
+                ("applied_force", slice(9, 12)),
+                ("applied_torque", slice(12, 15)),
+            )
         for name, section in names:
             print(f"{name}={format_array(reconstructed[section], precision=4, full=True)}", flush=True)
         print(
-            f"reconstructed_ladder ({ESTIMATOR_DIM}:{RECONSTRUCTED_DIM})="
-            f"{format_array(reconstructed[ESTIMATOR_DIM:RECONSTRUCTED_DIM], precision=4, full=True)}",
+            f"reconstructed_ladder ({self.state_estimate_dim}:{self.reconstructed_dim})="
+            f"{format_array(reconstructed[self.state_estimate_dim:self.reconstructed_dim], precision=4, full=True)}",
             flush=True,
         )
 

@@ -20,10 +20,6 @@ FIGURE_WIDTH_IN = 7.2
 NOMINAL_INCLINATION_DEG = 60.0
 NOMINAL_SPACING_M = 0.20
 
-RECONSTRUCTED_DIM = 20
-RECONSTRUCTED_NAMES = tuple(
-    f"reconstructed_{index:02d}" for index in range(RECONSTRUCTED_DIM)
-)
 
 
 def load_window(path, start_s, end_s):
@@ -33,16 +29,19 @@ def load_window(path, start_s, end_s):
         reconstructed_columns = tuple(
             name for name in (reader.fieldnames or ()) if name.startswith("reconstructed_")
         )
-        if reconstructed_columns != RECONSTRUCTED_NAMES:
+        column_count = len(reconstructed_columns)
+        if column_count not in (11, 20) or reconstructed_columns != tuple(
+            f"reconstructed_{index:02d}" for index in range(column_count)
+        ):
             raise RuntimeError(
-                f"Expected {RECONSTRUCTED_DIM} reconstructed columns, "
+                f"Expected 11 or 20 consecutive reconstruction columns, "
                 f"got {len(reconstructed_columns)} in {path}"
             )
         for row in reader:
             try:
                 time_s = float(row["time_s"])
                 if start_s <= time_s <= end_s:
-                    reconstructed = [float(row[name]) for name in RECONSTRUCTED_NAMES]
+                    reconstructed = [float(row[name]) for name in reconstructed_columns]
                     rows.append((time_s, int(row["FL"]), int(row["FR"]), reconstructed))
             except (KeyError, TypeError, ValueError):
                 # A sudden power loss may leave the final CSV row incomplete.
@@ -82,12 +81,14 @@ def main():
 
     time_s, contacts, reconstructed = load_window(args.csv, args.start, args.end)
     relative_time_s = time_s - args.start
-    contact_probability = sigmoid(reconstructed[:, 3:7])
+    contact_estimates = reconstructed[:, 3:7]
+    contact_estimates = sigmoid(contact_estimates)
     # Training supervises the sampled friction, while simulation combines it
     # with the foot material coefficient 1.0 using averaging mode.
     effective_friction = (reconstructed[:, 7] + 1.0) * 0.5
-    spacing_cm = reconstructed[:, 15] * 100.0
-    inclination_deg = np.rad2deg(reconstructed[:, 17])
+    ladder_start = 8 if reconstructed.shape[1] == 11 else 15
+    spacing_cm = reconstructed[:, ladder_start] * 100.0
+    inclination_deg = np.rad2deg(reconstructed[:, ladder_start + 2])
 
     import matplotlib.pyplot as plt
 
@@ -141,10 +142,10 @@ def main():
             )
             axis.plot(
                 relative_time_s,
-                contact_probability[:, index],
+                contact_estimates[:, index],
                 color="#147d92",
                 linewidth=0.9,
-                label=f"reconstructed {name} inner-hook contact",
+                label=f"{name} contact probability",
             )
             axis.set_ylim(-0.15, 1.15)
             axis.set_yticks((0.0, 0.5, 1.0))

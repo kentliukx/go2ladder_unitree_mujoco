@@ -19,10 +19,12 @@ class DeployStudentConfig:
     tensorrt_post_inference_delay_s: float = 0.008
 
     # Keep this layout identical to Legged Gym's StudentActorCritic slices.
-    obs_dim: int = 2736
+    height_scan_rows: int = 25
+    height_scan_cols: int = 15
+    height_dim: int = height_scan_rows * height_scan_cols
+    obs_dim: int = 545 + height_dim + 3 + 36 * 54 + 4
     act_dim: int = 12
     proprio_history_len: int = 10
-    height_dim: int = 21 * 11
     clip_observations: float = 100.0
     clip_actions: float = 10.0
     actor_hidden_dims: List[int] = field(default_factory=lambda: [256, 128, 64])
@@ -30,13 +32,11 @@ class DeployStudentConfig:
     activation: str = "elu"
     history_latent_dim: int = 32
     depth_latent_dim: int = 32
-    mixer_latent_dim: int = 45
+    mixer_latent_dim: int = 32
     rnn_type: str = "gru"
-    rnn_hidden_size: int = 37
+    rnn_hidden_size: int = 32
     rnn_num_layers: int = 1
-    rnn_latent_dim: int = 32
-    ladder_obs_dim: int = 5
-    reconstructed_info_dim: int = 20
+    reconstructed_info_dim: int = 11
 
     mujoco_domain_id: int = 1
     mujoco_interface: str = "lo"
@@ -46,8 +46,6 @@ class DeployStudentConfig:
     status_print_interval_s: float = 1.0
     inference_print_interval_s: float = 0.5
     obs_debug_print_interval_s: float = 0.5
-    height_scan_rows: int = 21
-    height_scan_cols: int = 11
     auto_stop_after_s: Optional[float] = -1
     fall_stop_enabled: bool = True
     fall_stop_projected_gravity_z_min: float = 0.0

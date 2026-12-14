@@ -17,10 +17,6 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RECORD_DIR = ROOT / "deploy" / "records"
 CONTACT_NAMES = ("FL", "FR")
-RECONSTRUCTED_DIM = 20
-RECONSTRUCTED_NAMES = tuple(
-    f"reconstructed_{index:02d}" for index in range(RECONSTRUCTED_DIM)
-)
 
 
 def read_terminal_key():
@@ -77,14 +73,17 @@ def load_log(path):
         reconstructed_columns = tuple(
             name for name in (reader.fieldnames or ()) if name.startswith("reconstructed_")
         )
-        if reconstructed_columns != RECONSTRUCTED_NAMES:
+        column_count = len(reconstructed_columns)
+        if column_count not in (11, 20) or reconstructed_columns != tuple(
+            f"reconstructed_{index:02d}" for index in range(column_count)
+        ):
             raise RuntimeError(
-                f"Expected {RECONSTRUCTED_DIM} reconstructed columns, "
+                f"Expected 11 or 20 consecutive reconstruction columns, "
                 f"got {len(reconstructed_columns)} in {path}"
             )
         for row in reader:
             try:
-                reconstructed = [float(row[name]) for name in RECONSTRUCTED_NAMES]
+                reconstructed = [float(row[name]) for name in reconstructed_columns]
                 rows.append((float(row["time_s"]), [int(row[name]) for name in CONTACT_NAMES], reconstructed))
             except (KeyError, TypeError, ValueError):
                 # A sudden power loss can leave only the final CSV line partial.
@@ -106,8 +105,8 @@ def main():
 
     path = args.file if args.file is not None else select_log(args.record_dir)
     times, contacts, reconstructed = load_log(path)
-    contact_logits = np.clip(reconstructed[:, 3:7], -50.0, 50.0)
-    contact_probabilities = 1.0 / (1.0 + np.exp(-contact_logits))
+    contact_estimates = reconstructed[:, 3:7]
+    contact_estimates = 1.0 / (1.0 + np.exp(-np.clip(contact_estimates, -50.0, 50.0)))
 
     import matplotlib.pyplot as plt
 
@@ -117,7 +116,7 @@ def main():
     )
     for index, (name, axis) in enumerate(zip(CONTACT_NAMES, axes[:2])):
         axis.step(times, contacts[:, index], where="post", linewidth=1.0, label="sensor")
-        axis.plot(times, contact_probabilities[:, index], linewidth=1.0, label="estimated probability")
+        axis.plot(times, contact_estimates[:, index], linewidth=1.0, label="estimated probability")
         axis.set_ylabel(name)
         axis.set_ylim(-0.15, 1.15)
         axis.set_yticks((0, 1))
@@ -127,11 +126,11 @@ def main():
         reconstructed.T,
         aspect="auto",
         origin="lower",
-        extent=(times[0], times[-1], -0.5, RECONSTRUCTED_DIM - 0.5),
+        extent=(times[0], times[-1], -0.5, reconstructed.shape[1] - 0.5),
         cmap="coolwarm",
     )
     axes[2].set_ylabel("reconstructed dim")
-    axes[2].set_yticks(np.arange(RECONSTRUCTED_DIM))
+    axes[2].set_yticks(np.arange(reconstructed.shape[1]))
     axes[2].set_xlabel("time [s]")
     figure.colorbar(image, ax=axes[2], label="value", pad=0.01)
     figure.suptitle(f"{path.name}  |  samples={len(times)}  duration={times[-1]:.3f}s")

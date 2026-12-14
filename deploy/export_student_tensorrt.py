@@ -258,17 +258,19 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             self.mixer = policy_module.mixer
             self.actor = policy_module.actor
             self.gru = policy_module.memory_a.rnn
-            self.rnn_latent_dim = policy_module.recurrent_latent_dim
-            self.ladder_obs_dim = policy_module.recurrent_output_dim - self.rnn_latent_dim
-            self.estimator_dim = policy_module.estimator_dim
+            self.estimator_latent_dim = policy_module.estimator_latent_dim
+            self.gru_input_dim = policy_module.mixer_latent_dim
+            self.join_actor_inputs = policy_module._join_actor_inputs
 
         def forward(self, curr_proprio_noisy, goal, proprio_history, depth_latent, hidden_in):
             history_latent = self.history_encoder(proprio_history)
-            estimator_output = self.estimator(history_latent)
-            contact_probability = torch.sigmoid(estimator_output[:, 3:7])
-            mixer_latent = self.mixer(torch.cat((history_latent, depth_latent), dim=-1))
+            mixed = self.mixer(torch.cat((history_latent, depth_latent), dim=-1))
+            estimator_features, gru_features = mixed.split(
+                (self.estimator_latent_dim, self.gru_input_dim), dim=-1
+            )
+            estimator_output = self.estimator(estimator_features)
             previous = hidden_in[0]
-            input_gates = torch.nn.functional.linear(mixer_latent, self.gru.weight_ih_l0, self.gru.bias_ih_l0)
+            input_gates = torch.nn.functional.linear(gru_features, self.gru.weight_ih_l0, self.gru.bias_ih_l0)
             hidden_gates = torch.nn.functional.linear(previous, self.gru.weight_hh_l0, self.gru.bias_hh_l0)
             input_reset, input_update, input_new = input_gates.chunk(3, dim=-1)
             hidden_reset, hidden_update, hidden_new = hidden_gates.chunk(3, dim=-1)
@@ -276,32 +278,10 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             update = torch.sigmoid(input_update + hidden_update)
             candidate = torch.tanh(input_new + reset * hidden_new)
             next_hidden = (1.0 - update) * candidate + update * previous
-            z = next_hidden[:, :self.rnn_latent_dim]
-            ladder = next_hidden[:, self.rnn_latent_dim:]
-            if self.ladder_obs_dim != 5 or self.estimator_dim != 15:
-                raise RuntimeError(
-                    "Split TensorRT export expects the current student architecture "
-                    f"(ladder_obs_dim=5, estimator_dim=15), got "
-                    f"({self.ladder_obs_dim}, {self.estimator_dim})."
-                )
-
-            # Mirror StudentActorCritic._build_actor_input exactly. The policy
-            # receives FL/FR inside proprioception and predicts all contacts.
-            actor_input = torch.cat(
-                (
-                    curr_proprio_noisy,
-                    goal,
-                    estimator_output[:, :3],
-                    contact_probability,
-                    estimator_output[:, 7:9],
-                    estimator_output[:, 9:15],
-                    ladder,
-                    z,
-                ),
-                dim=-1,
+            actor_input = self.join_actor_inputs(
+                curr_proprio_noisy, goal, estimator_output, next_hidden
             )
-            reconstructed_info = torch.cat((estimator_output, ladder), dim=-1)
-            return self.actor(actor_input), next_hidden.unsqueeze(0), reconstructed_info
+            return self.actor(actor_input), next_hidden.unsqueeze(0), estimator_output
 
     checkpoint_stem = cfg.checkpoint.stem
     output_dir = cfg.checkpoint.parent
@@ -321,6 +301,7 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
 
     action_error = 0.0
     hidden_error = 0.0
+    estimate_error = 0.0
     generator = torch.Generator(device="cpu").manual_seed(20260814)
     with torch.inference_mode():
         for sample_index in range(8):
@@ -332,7 +313,7 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             ).mul_(0.25)
             sample_depth = sample_obs[:, slices["depth_image"]].reshape(1, 1, 36, 54)
             split_depth = depth_wrapper(sample_depth)
-            split_action, split_hidden, _ = core_wrapper(
+            split_action, split_hidden, split_estimate = core_wrapper(
                 sample_obs[:, slices["curr_proprio_noisy"]], sample_obs[:, slices["goal"]],
                 sample_obs[:, slices["proprio_history"]], split_depth, sample_hidden,
             )
@@ -341,17 +322,20 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             reference_hidden = module.memory_a.hidden_states.clone()
             action_error = max(action_error, float((reference_action - split_action).abs().max()))
             hidden_error = max(hidden_error, float((reference_hidden - split_hidden).abs().max()))
+            reference_estimate = torch.cat((module.reconstructed_state, module.reconstructed_ladder_obs), dim=1)
+            estimate_error = max(estimate_error, float((reference_estimate - split_estimate).abs().max()))
         module.memory_a.hidden_states = None
     # The explicit equations and torch.nn.GRU use a different FP32 operation
     # order. A few micro-units is expected and still far below TRT tolerance.
-    if action_error > 1e-5 or hidden_error > 1e-5:
+    if max(action_error, hidden_error, estimate_error) > 1e-5:
         raise RuntimeError(
             "Split PyTorch wrappers disagree with act_inference: "
-            f"action_max_abs={action_error:.3e}, hidden_max_abs={hidden_error:.3e}"
+            f"action_max_abs={action_error:.3e}, hidden_max_abs={hidden_error:.3e}, estimate_max_abs={estimate_error:.3e}"
         )
     print(
         "[trt-export] split PyTorch wrappers verified "
-        f"action_max_abs={action_error:.3e} hidden_max_abs={hidden_error:.3e}", flush=True
+        f"action_max_abs={action_error:.3e} hidden_max_abs={hidden_error:.3e} "
+        f"estimate_max_abs={estimate_error:.3e}", flush=True
     )
 
     for path, model, model_inputs, input_names, output_names in (
