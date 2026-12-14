@@ -738,6 +738,7 @@ class StudentRecorder:
             return
         keys = sorted(self.records[0].keys())
         arrays = {key: np.stack([record[key] for record in self.records], axis=0) for key in keys}
+        arrays["contact_state_encoding"] = np.array("signed")
         arrays["record_interval_s"] = np.array(float(self.cfg.obs_debug_print_interval_s), dtype=np.float32)
         # A completed file is only published after NumPy has finished writing it.
         np.savez_compressed(self.temp_path, **arrays)
@@ -765,7 +766,7 @@ class ContactRecorder:
         self.start_perf = time.perf_counter()
         self.count = 0
         self.closed = False
-        columns = ["time_s", "wall_time_s", "FL", "FR"]
+        columns = ["time_s", "wall_time_s", "FL", "FR", "contact_state_encoding"]
         self.reconstructed_info_dim = int(cfg.reconstructed_info_dim)
         columns.extend(
             f"reconstructed_{index:02d}" for index in range(self.reconstructed_info_dim)
@@ -797,7 +798,7 @@ class ContactRecorder:
         try:
             reconstructed_csv = ",".join(f"{value:.7f}" for value in reconstructed)
             self.file.write(
-                f"{time_s:.9f},{wall_time_s:.9f},{flags[0]},{flags[1]},{reconstructed_csv}\n"
+                f"{time_s:.9f},{wall_time_s:.9f},{flags[0]},{flags[1]},signed,{reconstructed_csv}\n"
             )
             self._sync()
             self.count += 1
@@ -1546,8 +1547,8 @@ class StudentDeploy:
                 np.zeros(self.cfg.height_dim, dtype=np.float32),
                 np.zeros(3, dtype=np.float32),  # rung spacing, width scale and inclination
                 self._get_latest_depth().astype(np.float32),
-                # Clean contact placeholder for the simulation observation layout.
-                contact_precision,
+                # Placeholder for privileged signed contact targets; the Actor reads binary tactile inputs.
+                np.zeros(4, dtype=np.float32),
             ]
         )
         if obs.shape[0] != self.cfg.obs_dim:
@@ -1829,7 +1830,7 @@ class StudentDeploy:
             flush=True,
         )
         print(
-            f"contact_estimated={self._format_array(1.0 / (1.0 + np.exp(-estimated[3:7])))} "
+            f"contact_state_estimated={self._format_array(estimated[3:7])} "
             f"target={self._format_array(target[3:7])}",
             flush=True,
         )

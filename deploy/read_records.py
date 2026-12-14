@@ -101,6 +101,9 @@ class RecordViewer:
                 f"({self.num_frames}, 11 or 20), got {reconstructed.shape}"
             )
 
+        self.signed_contacts = (
+            "contact_state_encoding" in self.data and self.data["contact_state_encoding"].item() == "signed"
+        )
         self.reconstructed_dim = reconstructed.shape[1]
         self.state_estimate_dim = 8 if self.reconstructed_dim == 11 else 15
 
@@ -208,7 +211,7 @@ class RecordViewer:
         print(f"estimated (0:{self.state_estimate_dim}):", flush=True)
         names = (
             ("base_lin_vel", slice(0, 3)),
-            ("contact_logits", slice(3, 7)),
+            ("contact_state" if self.signed_contacts else "contact_logits", slice(3, 7)),
             ("friction", slice(7, 8)),
         )
         if self.reconstructed_dim == 20:

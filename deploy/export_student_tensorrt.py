@@ -261,6 +261,7 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             self.estimator_latent_dim = policy_module.estimator_latent_dim
             self.gru_input_dim = policy_module.mixer_latent_dim
             self.join_actor_inputs = policy_module._join_actor_inputs
+            self.decode_estimates = policy_module._decode_estimates
 
         def forward(self, curr_proprio_noisy, goal, proprio_history, depth_latent, hidden_in):
             history_latent = self.history_encoder(proprio_history)
@@ -268,7 +269,7 @@ def export_split_engines(args, cfg, module, torch, nn, onnx, precision):
             estimator_features, gru_features = mixed.split(
                 (self.estimator_latent_dim, self.gru_input_dim), dim=-1
             )
-            estimator_output = self.estimator(estimator_features)
+            estimator_output = self.decode_estimates(self.estimator(estimator_features))
             previous = hidden_in[0]
             input_gates = torch.nn.functional.linear(gru_features, self.gru.weight_ih_l0, self.gru.bias_ih_l0)
             hidden_gates = torch.nn.functional.linear(previous, self.gru.weight_hh_l0, self.gru.bias_hh_l0)

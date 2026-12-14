@@ -70,6 +70,7 @@ def load_log(path):
     rows = []
     with Path(path).open("r", encoding="ascii", newline="") as file:
         reader = csv.DictReader(file)
+        signed_contacts = "contact_state_encoding" in (reader.fieldnames or ())
         reconstructed_columns = tuple(
             name for name in (reader.fieldnames or ()) if name.startswith("reconstructed_")
         )
@@ -94,6 +95,7 @@ def load_log(path):
         np.asarray([row[0] for row in rows]),
         np.asarray([row[1] for row in rows], dtype=np.uint8),
         np.asarray([row[2] for row in rows], dtype=np.float32),
+        signed_contacts,
     )
 
 
@@ -104,9 +106,10 @@ def main():
     args = parser.parse_args()
 
     path = args.file if args.file is not None else select_log(args.record_dir)
-    times, contacts, reconstructed = load_log(path)
+    times, contacts, reconstructed, signed_contacts = load_log(path)
     contact_estimates = reconstructed[:, 3:7]
-    contact_estimates = 1.0 / (1.0 + np.exp(-np.clip(contact_estimates, -50.0, 50.0)))
+    if not signed_contacts:
+        contact_estimates = 1.0 / (1.0 + np.exp(-np.clip(contact_estimates, -50.0, 50.0)))
 
     import matplotlib.pyplot as plt
 
@@ -116,10 +119,10 @@ def main():
     )
     for index, (name, axis) in enumerate(zip(CONTACT_NAMES, axes[:2])):
         axis.step(times, contacts[:, index], where="post", linewidth=1.0, label="sensor")
-        axis.plot(times, contact_estimates[:, index], linewidth=1.0, label="estimated probability")
+        axis.plot(times, contact_estimates[:, index], linewidth=1.0, label="estimated state" if signed_contacts else "estimated probability")
         axis.set_ylabel(name)
-        axis.set_ylim(-0.15, 1.15)
-        axis.set_yticks((0, 1))
+        axis.set_ylim(-1.15 if signed_contacts else -0.15, 1.15)
+        axis.set_yticks((-1, 0, 1) if signed_contacts else (0, 1))
         axis.grid(axis="x", alpha=0.3)
         axis.legend(loc="upper right")
     image = axes[2].imshow(

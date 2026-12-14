@@ -26,6 +26,7 @@ def load_window(path, start_s, end_s):
     rows = []
     with path.open("r", encoding="ascii", newline="") as file:
         reader = csv.DictReader(file)
+        signed_contacts = "contact_state_encoding" in (reader.fieldnames or ())
         reconstructed_columns = tuple(
             name for name in (reader.fieldnames or ()) if name.startswith("reconstructed_")
         )
@@ -52,6 +53,7 @@ def load_window(path, start_s, end_s):
         np.asarray([row[0] for row in rows], dtype=np.float64),
         np.asarray([[row[1], row[2]] for row in rows], dtype=np.uint8),
         np.asarray([row[3] for row in rows], dtype=np.float32),
+        signed_contacts,
     )
 
 
@@ -79,10 +81,11 @@ def main():
             f"{args.csv.stem}_{args.start:g}s_{args.end:g}s_analysis.png"
         )
 
-    time_s, contacts, reconstructed = load_window(args.csv, args.start, args.end)
+    time_s, contacts, reconstructed, signed_contacts = load_window(args.csv, args.start, args.end)
     relative_time_s = time_s - args.start
     contact_estimates = reconstructed[:, 3:7]
-    contact_estimates = sigmoid(contact_estimates)
+    if not signed_contacts:
+        contact_estimates = sigmoid(contact_estimates)
     # Training supervises the sampled friction, while simulation combines it
     # with the foot material coefficient 1.0 using averaging mode.
     effective_friction = (reconstructed[:, 7] + 1.0) * 0.5
@@ -145,10 +148,10 @@ def main():
                 contact_estimates[:, index],
                 color="#147d92",
                 linewidth=0.9,
-                label=f"{name} contact probability",
+                label=f"{name} estimated state" if signed_contacts else f"{name} contact probability",
             )
-            axis.set_ylim(-0.15, 1.15)
-            axis.set_yticks((0.0, 0.5, 1.0))
+            axis.set_ylim(-1.15 if signed_contacts else -0.15, 1.15)
+            axis.set_yticks((-1, 0, 1) if signed_contacts else (0.0, 0.5, 1.0))
             axis.legend(loc="upper right", **legend_style)
         elif kind == "inclination":
             axis.axhline(args.inclination_deg, color="#bd3f31", linestyle="--")
