@@ -30,11 +30,11 @@ class DeployStudentConfig:
     actor_hidden_dims: List[int] = field(default_factory=lambda: [256, 128, 64])
     critic_hidden_dims: List[int] = field(default_factory=lambda: [512, 256, 128])
     activation: str = "elu"
-    history_latent_dim: int = 32
-    depth_latent_dim: int = 32
-    mixer_latent_dim: int = 32
+    history_latent_dim: int = 24
+    depth_latent_dim: int = 24
+    mixer_latent_dim: int = 24
     rnn_type: str = "gru"
-    rnn_hidden_size: int = 32
+    rnn_hidden_size: int = 24
     rnn_num_layers: int = 1
     reconstructed_info_dim: int = 11
 
